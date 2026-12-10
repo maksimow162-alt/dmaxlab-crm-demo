@@ -13,6 +13,51 @@ type Lead = {
 
 const STORAGE_KEY = 'dmaxlab-crm-leads';
 
+const DEMO_MODE = import.meta.env.PROD;
+
+function getDemoLeads(): Lead[] {
+  const saved = localStorage.getItem(STORAGE_KEY);
+
+  if (saved !== null) {
+    try {
+      const parsed: unknown = JSON.parse(saved);
+      if (Array.isArray(parsed)) return parsed as Lead[];
+    } catch {
+      console.warn('Не удалось прочитать демоданные');
+    }
+  }
+
+  const initial: Lead[] = [
+    {
+      id: 1,
+      name: 'Мария Орлова',
+      contact: 'maria@example.test',
+      service: 'Разработка сайта',
+      status: 'Новая',
+      date: new Date().toLocaleDateString('ru-RU'),
+    },
+    {
+      id: 2,
+      name: 'Артём Волков',
+      contact: '@artem_demo',
+      service: 'CRM и автоматизация',
+      status: 'В работе',
+      date: new Date().toLocaleDateString('ru-RU'),
+    },
+    {
+      id: 3,
+      name: 'Илья Смирнов',
+      contact: 'ilya@example.test',
+      service: 'Telegram-бот',
+      status: 'Завершена',
+      date: new Date().toLocaleDateString('ru-RU'),
+    },
+  ];
+
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(initial));
+  return initial;
+}
+
 function App() {
   const [leads, setLeads] = useState<Lead[]>([]);
   const [search, setSearch] = useState('');
@@ -21,74 +66,67 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState('');
 
-  // Загружаем заявки с сервера и переносим старые данные
-  useEffect(() => {
-    let cancelled = false;
+  // Загружаем заявки
+useEffect(() => {
+  if (DEMO_MODE) {
+    setLeads(getDemoLeads());
+    setLoading(false);
+    setMessage('Демонстрационный режим');
+    return;
+  }
 
-    async function loadLeads() {
-      try {
-        const response = await fetch('/api/leads');
+  let cancelled = false;
 
-        if (!response.ok) {
-          throw new Error('Не удалось получить заявки');
-        }
+  async function loadLeads() {
+    try {
+      const response = await fetch('/api/leads');
 
-        let serverLeads: Lead[] = await response.json();
+      if (!response.ok) {
+        throw new Error('Не удалось получить заявки');
+      }
 
-        if (serverLeads.length === 0) {
-          const saved = localStorage.getItem(STORAGE_KEY);
+      let serverLeads: Lead[] = await response.json();
 
-          if (saved) {
-            try {
-              const oldLeads: unknown = JSON.parse(saved);
+      if (serverLeads.length === 0) {
+        const saved = localStorage.getItem(STORAGE_KEY);
 
-              if (Array.isArray(oldLeads) && oldLeads.length > 0) {
-                const imported = await fetch('/api/leads/import', {
-                  method: 'POST',
-                  headers: {
-                    'Content-Type': 'application/json',
-                  },
-                  body: JSON.stringify({ leads: oldLeads }),
-                });
+        if (saved) {
+          const oldLeads: unknown = JSON.parse(saved);
 
-                if (!imported.ok) {
-                  throw new Error('Не удалось перенести старые заявки');
-                }
+          if (Array.isArray(oldLeads) && oldLeads.length > 0) {
+            const imported = await fetch('/api/leads/import', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ leads: oldLeads }),
+            });
 
-                serverLeads = oldLeads as Lead[];
-                localStorage.removeItem(STORAGE_KEY);
-
-                setMessage('Старые заявки успешно перенесены на сервер');
-              }
-            } catch (error) {
-              console.error('Ошибка переноса:', error);
-              throw error;
+            if (!imported.ok) {
+              throw new Error('Не удалось перенести старые заявки');
             }
+
+            serverLeads = oldLeads as Lead[];
+            localStorage.removeItem(STORAGE_KEY);
           }
         }
-
-        if (!cancelled) {
-          setLeads(serverLeads);
-        }
-      } catch (error) {
-        console.error(error);
-
-        if (!cancelled) {
-          setMessage('Ошибка соединения с сервером. Проверь backend.');
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
       }
+
+      if (!cancelled) setLeads(serverLeads);
+    } catch (error) {
+      console.error(error);
+      if (!cancelled) {
+        setMessage('Ошибка соединения с сервером. Проверь backend.');
+      }
+    } finally {
+      if (!cancelled) setLoading(false);
     }
+  }
 
-    loadLeads();
+  loadLeads();
 
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  return () => {
+    cancelled = true;
+  };
+}, []);
 
   const filteredLeads = leads.filter((lead) =>
     `${lead.name} ${lead.contact} ${lead.service}`
@@ -98,6 +136,19 @@ function App() {
 
   // Изменение статуса на сервере
   async function changeStatus(id: number, status: string) {
+    if (DEMO_MODE) {
+  setLeads((current) => {
+    const updated = current.map((lead) =>
+      lead.id === id ? { ...lead, status } : lead
+    );
+
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    return updated;
+  });
+
+  setMessage('Статус изменён');
+  return;
+}
     try {
       const response = await fetch(`/api/leads/${id}`, {
         method: 'PATCH',
@@ -133,6 +184,16 @@ function App() {
     );
 
     if (!confirmed) return;
+    if (DEMO_MODE) {
+  setLeads((current) => {
+    const updated = current.filter((lead) => lead.id !== id);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    return updated;
+  });
+
+  setMessage('Заявка удалена');
+  return;
+}
 
     try {
       const response = await fetch(`/api/leads/${id}`, {
@@ -181,6 +242,39 @@ function App() {
       contact: String(data.get('contact')),
       service: String(data.get('service')),
     };
+    if (DEMO_MODE) {
+  if (editingLead) {
+    const updatedLead = { ...editingLead, ...body };
+
+    setLeads((current) => {
+      const updated = current.map((lead) =>
+        lead.id === editingLead.id ? updatedLead : lead
+      );
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+      return updated;
+    });
+
+    setMessage('Изменения сохранены в демоверсии');
+  } else {
+    const newLead: Lead = {
+      ...body,
+      id: Date.now(),
+      status: 'Новая',
+      date: new Date().toLocaleDateString('ru-RU'),
+    };
+
+    setLeads((current) => {
+      const updated = [newLead, ...current];
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+      return updated;
+    });
+
+    setMessage('Демо-заявка добавлена');
+  }
+
+  closeForm();
+  return;
+}
 
     try {
       const response = await fetch(
